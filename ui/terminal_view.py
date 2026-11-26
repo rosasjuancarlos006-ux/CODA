@@ -17,16 +17,19 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
+from config import SETTINGS_FILE, SUPPORTED_LANGUAGES
 from core.events import DownloadPhase, ProgressEvent
 from ui.view_interface import ViewInterface
 from utils.file_manager import AudioFileInfo
 from utils.format_validator import resolve_audio_format
+from utils.i18n import DEFAULT_LANGUAGE, resolve_i18n_message
 from utils.platform_validator import (
     DEFAULT_PLATFORM,
     PLATFORM_DISPLAY_NAMES,
     PlatformType,
     normalize_platform_input,
 )
+from utils.settings_manager import load_settings_or_default
 
 logger = logging.getLogger(__name__)
 
@@ -51,15 +54,37 @@ class TerminalView:
     Concrete implementation of ViewInterface using Rich for interactive terminal rendering.
     """
 
-    def __init__(self, console: Optional[Console] = None):
+    def __init__(
+        self,
+        console: Optional[Console] = None,
+        settings_file: Optional[Path] = None,
+        hoy: Optional[datetime.datetime] = None,
+    ):
         self.console = console or Console(highlight=False)
         self._progress: Optional[Progress] = None
         self._task_id: Optional[int] = None
 
+        # Cargar idioma desde settings.json
+        self.settings_file = settings_file or SETTINGS_FILE
+        reference = hoy if hoy is not None else datetime.datetime.now()
+        settings, _ = load_settings_or_default(self.settings_file, reference)
+        lang = settings.get("language", DEFAULT_LANGUAGE)
+        self.current_lang = lang if lang in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE
+
+    def set_language(self, lang: str) -> None:
+        """Cambia el idioma activo de la vista terminal."""
+        if lang in SUPPORTED_LANGUAGES:
+            self.current_lang = lang
+
+    def _t(self, key: str, **params: Any) -> str:
+        """Atajo para resolver mensaje internacionalizado con el idioma actual."""
+        return resolve_i18n_message(self.current_lang, key, params if params else None)
+
     def show_banner(self) -> None:
         """Render the welcome banner."""
         banner_text = Text(BANNER_ASCII, style="bold cyan")
-        tagline = Text("YouTube Music Downloader • High Quality Audio & ID3 Tags\n", style="dim white")
+        # Use appropriate tagline based on language
+        tagline = Text(self._t("terminal.banner_tagline"), style="dim white")
         self.console.print(banner_text)
         self.console.print(tagline)
 
@@ -67,35 +92,35 @@ class TerminalView:
         """Display the primary interactive options and return the user's choice."""
         menu_content = Text()
         menu_content.append("  [1] ", style="bold cyan")
-        menu_content.append("Descargar música (Canción individual, Búsqueda o Playlist)\n", style="white")
+        menu_content.append(self._t("terminal.menu_option_download") + "\n", style="white")
         menu_content.append("  [2] ", style="bold cyan")
-        menu_content.append("Ver biblioteca de descargas local\n", style="white")
+        menu_content.append(self._t("terminal.menu_option_library") + "\n", style="white")
         menu_content.append("  [3] ", style="bold red")
-        menu_content.append("Salir de Coda", style="white")
+        menu_content.append(self._t("terminal.menu_option_exit"), style="white")
 
         self.console.print(
             Panel(
                 menu_content,
-                title="[bold yellow]Panel de Control[/bold yellow]",
-                subtitle="[dim]Selecciona una opción del 1 al 3[/dim]",
+                title=f"[bold yellow]{self._t('terminal.panel_control')}[/bold yellow]",
+                subtitle=f"[dim]{self._t('terminal.menu_select_prompt')}[/dim]",
                 border_style="bright_blue",
                 padding=(1, 2)
             )
         )
-        return self.console.input("[bold yellow]Selecciona una opción (1-3): [/bold yellow]").strip()
+        return self.console.input(f"[bold yellow]{self._t('terminal.menu_select_prompt')}[/bold yellow] ").strip()
 
     def prompt_platform(self) -> str:
         """Prompt user for target platform ('youtube' or 'youtube_music')."""
-        self.console.print("\n[bold cyan]Plataforma de Descarga[/bold cyan]")
-        self.console.print("  [1] [white]YouTube (Catálogo general, videos, directos)[/white]")
-        self.console.print("  [2] [white]YouTube Music (Pistas oficiales, álbumes, música de estudio)[/white]\n")
+        self.console.print(f"\n[bold cyan]{self._t('terminal.platform_title')}[/bold cyan]")
+        self.console.print(f"  [1] [white]{self._t('terminal.platform_youtube')}[/white]")
+        self.console.print(f"  [2] [white]{self._t('terminal.platform_youtube_music')}[/white]\n")
 
         retries = 0
         max_retries = 3
 
         while retries < max_retries:
             try:
-                raw_input = self.console.input("[cyan]Selecciona una plataforma [1/2] (Enter = YouTube): [/cyan]")
+                raw_input = self.console.input(f"[cyan]{self._t('terminal.platform_prompt')}[/cyan]")
             except KeyboardInterrupt:
                 logger.info("Platform selection interrupted by user.")
                 raise
@@ -109,21 +134,21 @@ class TerminalView:
             logger.debug(f"Invalid platform option entered: '{raw_input}'")
 
             if retries < max_retries:
-                self.show_warning("Opción no válida. Ingresa 1 (YouTube) o 2 (YouTube Music).")
+                self.show_warning(self._t("terminal.warning_invalid_platform"))
 
-        self.show_warning("Se superó el límite de reintentos. Se seleccionará YouTube por defecto.")
+        self.show_warning(self._t("terminal.warning_fallback_platform"))
         logger.info("Max retries exceeded. Falling back to default platform: youtube")
         return DEFAULT_PLATFORM
 
     def prompt_query(self, platform_name: str) -> str:
         """Prompt user for search terms or resource URL."""
-        self.console.print(f"\n[bold cyan]Descargar desde {platform_name}[/bold cyan]")
-        return self.console.input("[white]Ingresa la URL (video/playlist) o término de búsqueda: [/white]").strip()
+        self.console.print(f"\n[bold cyan]{self._t('terminal.download_from', platform=platform_name)}[/bold cyan]")
+        return self.console.input(f"[white]{self._t('terminal.query_prompt')}[/white]").strip()
 
     def prompt_playlist_limit(self) -> Optional[int]:
         """Prompt user for download track limit for playlists (None = all)."""
-        self.console.print("\n[bold yellow]Configuración de Playlist[/bold yellow]")
-        limit_input = self.console.input("[cyan]¿Cuántas canciones deseas descargar? (Enter = todas): [/cyan]").strip()
+        self.console.print(f"\n[bold yellow]{self._t('terminal.playlist_config')}[/bold yellow]")
+        limit_input = self.console.input(f"[cyan]{self._t('terminal.playlist_limit_prompt')}[/cyan]").strip()
         if not limit_input:
             return None
 
@@ -132,23 +157,23 @@ class TerminalView:
             if parsed_limit > 0:
                 return parsed_limit
             else:
-                self.show_warning("Ingresaste un valor menor o igual a 0. Se descargarán todas.")
+                self.show_warning(self._t("terminal.warning_invalid_limit"))
                 return None
         except ValueError:
-            self.show_warning("Valor no numérico. Se descargarán todas por defecto.")
+            self.show_warning(self._t("terminal.warning_invalid_input"))
             return None
 
     def prompt_audio_format(self, is_playlist: bool) -> str:
         """Prompt user for desired audio format ('mp3', 'm4a', 'opus')."""
         if is_playlist:
-            self.show_warning("El formato seleccionado aplicará a todas las canciones de la playlist.")
+            self.show_warning(self._t("terminal.warning_playlist_format"))
 
         retries = 0
         max_retries = 3
 
         while retries < max_retries:
             try:
-                raw_input = self.console.input("[cyan]Formato de audio [mp3/m4a/opus] (Enter = mp3): [/cyan]")
+                raw_input = self.console.input(f"[cyan]{self._t('terminal.format_prompt')}[/cyan]")
             except KeyboardInterrupt:
                 logger.info("Format selection interrupted by user.")
                 raise
@@ -162,9 +187,9 @@ class TerminalView:
             logger.debug(f"Invalid format option entered: '{raw_input}'")
 
             if retries < max_retries:
-                self.show_warning("Opción no válida. Los formatos disponibles son: mp3, m4a, opus.")
+                self.show_warning(self._t("terminal.warning_invalid_format_list"))
 
-        self.show_warning("Se superó el límite de reintentos. Se aplicará el formato por defecto: mp3.")
+        self.show_warning(self._t("terminal.warning_fallback_format"))
         logger.info("Max retries exceeded. Falling back to default format: mp3")
         return "mp3"
 
@@ -172,55 +197,44 @@ class TerminalView:
         """Display pedagogical notification of platform auto-adaptation."""
         sel_name = PLATFORM_DISPLAY_NAMES.get(selected, selected)
         det_name = PLATFORM_DISPLAY_NAMES.get(adapted, adapted)
-        self.show_warning(f"Aviso: Habías seleccionado {sel_name}, pero el enlace pertenece a {det_name}.")
-        self.show_info(f"Se adaptará automáticamente la descarga para procesar el contenido de {det_name}.")
+        self.show_warning(self._t("terminal.warning_adaptation_msg", selected=sel_name, detected=det_name))
+        self.show_info(self._t("terminal.warning_adaptation_auto", detected=det_name))
 
     def show_info(self, message: str) -> None:
         """Display informational notification."""
-        self.console.print(f"[bold blue]ℹ[/bold blue] {message}")
+        self.console.print(f"[bold blue]{self._t('terminal.info_icon')}[/bold blue] {message}")
 
     def show_warning(self, message: str) -> None:
         """Display warning notification."""
-        self.console.print(f"[bold yellow]⚠[/bold yellow] [yellow]{message}[/yellow]")
+        self.console.print(f"[bold yellow]{self._t('terminal.warning_icon')}[/bold yellow] [yellow]{message}[/yellow]")
 
     def show_error(self, message: str, error_type: Optional[str] = None) -> None:
         """Display error notification with optional error categorization."""
         raw_lower = message.lower()
 
         if error_type == "ffmpeg_missing" or "ffmpeg" in raw_lower:
-            friendly_title = "Dependencia Faltante: FFmpeg"
-            friendly_desc = (
-                "No se encontró FFmpeg en el sistema ni en la carpeta 'bin/'.\n"
-                "FFmpeg es indispensable para extraer y convertir el audio al formato deseado.\n"
-                "Verifica que los archivos 'ffmpeg.exe' y 'ffprobe.exe' estén presentes en 'bin/' o en el PATH."
-            )
+            friendly_title = self._t("terminal.error_ffmpeg_missing_title")
+            friendly_desc = self._t("terminal.error_ffmpeg_missing_desc")
         elif "private video" in raw_lower or "este video es privado" in raw_lower:
-            friendly_title = "Video Privado o No Disponible"
-            friendly_desc = (
-                "El video solicitado tiene restricciones de privacidad o ha sido eliminado por el autor."
-            )
+            friendly_title = self._t("terminal.error_private_video_title")
+            friendly_desc = self._t("terminal.error_private_video_desc")
         elif "sign in to confirm your age" in raw_lower or "age-restricted" in raw_lower:
-            friendly_title = "Restricción de Edad"
-            friendly_desc = (
-                "Este video requiere inicio de sesión en YouTube por restricción de edad y no puede descargarse anónimamente."
-            )
+            friendly_title = self._t("terminal.error_age_restricted_title")
+            friendly_desc = self._t("terminal.error_age_restricted_desc")
         elif any(term in raw_lower for term in ("getaddrinfo failed", "network is unreachable", "connection", "offline", "timeout")):
-            friendly_title = "Error de Conexión a Internet"
-            friendly_desc = (
-                "No fue posible conectar con los servidores de YouTube.\n"
-                "Por favor verifica tu conexión a internet e inténtalo de nuevo."
-            )
+            friendly_title = self._t("terminal.error_connection_title")
+            friendly_desc = self._t("terminal.error_connection_desc")
         elif "is not a valid url" in raw_lower:
-            friendly_title = "Enlace Inválido"
-            friendly_desc = "El enlace proporcionado no coincide con una URL válida de YouTube."
+            friendly_title = self._t("terminal.error_invalid_url_title")
+            friendly_desc = self._t("terminal.error_invalid_url_desc")
         else:
-            friendly_title = "Error en la Operación"
+            friendly_title = self._t("terminal.error_operation_title")
             friendly_desc = message if len(message) < 200 else f"{message[:200]}..."
 
         self.console.print(
             Panel(
                 Text(friendly_desc, style="white"),
-                title=f"[bold red]✗ {friendly_title}[/bold red]",
+                title=f"[bold red]{self._t('terminal.x_icon')} {friendly_title}[/bold red]",
                 border_style="red",
                 padding=(1, 2)
             )
@@ -228,8 +242,8 @@ class TerminalView:
 
     def show_single_success(self, result: Dict[str, Any]) -> None:
         """Display aesthetic completion summary for an individual track download."""
-        title = result.get("title", "Desconocido")
-        uploader = result.get("uploader", "Desconocido")
+        title = result.get("title", self._t("terminal.unknown"))
+        uploader = result.get("uploader", self._t("terminal.unknown"))
         duration = result.get("duration", 0)
         mins, secs = divmod(duration, 60)
         time_str = f"{mins}:{secs:02d} min" if duration else "N/A"
@@ -238,30 +252,30 @@ class TerminalView:
 
         meta_flag = result.get("metadata_applied")
         if meta_flag is True:
-            meta_status = "✓ Incrustados (ID3v2 + Cover)"
+            meta_status = self._t("terminal.label_meta_embedded")
         elif meta_flag == "partial":
-            meta_status = "⚠ Parcial (Solo texto / Sin portada)"
+            meta_status = self._t("terminal.label_meta_partial")
         else:
             if fmt != "MP3":
-                meta_status = f"⚠ No soportado para {fmt} (Audio intacto)"
+                meta_status = self._t("terminal.label_meta_unsupported", fmt=fmt)
             else:
-                meta_status = "⚠ Falló al incrustar"
+                meta_status = self._t("terminal.label_meta_failed")
 
         grid = Table.grid(padding=(0, 2))
         grid.add_column(style="bold cyan", justify="right")
         grid.add_column(style="white")
 
-        grid.add_row("Título:", title)
-        grid.add_row("Artista/Canal:", uploader)
-        grid.add_row("Formato:", fmt)
-        grid.add_row("Duración:", time_str)
-        grid.add_row("Metadatos:", meta_status)
-        grid.add_row("Guardado en:", str(path))
+        grid.add_row(self._t("terminal.label_title"), title)
+        grid.add_row(self._t("terminal.label_artist"), uploader)
+        grid.add_row(self._t("terminal.label_format"), fmt)
+        grid.add_row(self._t("terminal.label_duration"), time_str)
+        grid.add_row(self._t("terminal.label_metadata"), meta_status)
+        grid.add_row(self._t("terminal.label_path"), str(path))
 
         self.console.print(
             Panel(
                 grid,
-                title="[bold green]✓ Descarga Completada con Éxito[/bold green]",
+                title=f"[bold green]{self._t('terminal.check_icon')} {self._t('terminal.success_completed')}[/bold green]",
                 border_style="green",
                 padding=(1, 2)
             )
@@ -269,56 +283,56 @@ class TerminalView:
 
     def show_playlist_summary(self, summary: Dict[str, Any], output_dir: Path) -> None:
         """Display table/panel summary for an entire playlist download."""
-        playlist_title = summary.get("playlist_title", "Playlist")
+        playlist_title = summary.get("playlist_title", self._t("terminal.playlist_title"))
         successful = summary.get("successful", [])
         failed = summary.get("failed", [])
         total_found = summary.get("total_in_playlist", 0)
 
         summary_table = Table(
-            title=f"Resumen de Playlist: {playlist_title}",
+            title=f"{self._t('terminal.playlist_summary')}: {playlist_title}",
             title_style="bold magenta",
             header_style="bold cyan",
             border_style="bright_blue"
         )
-        summary_table.add_column("#", justify="center", style="dim", width=4)
-        summary_table.add_column("Pista / Título", style="white")
-        summary_table.add_column("Estado", justify="center", width=12)
+        summary_table.add_column(self._t("terminal.table_col_number"), justify="center", style="dim", width=4)
+        summary_table.add_column(self._t("terminal.table_col_title"), style="white")
+        summary_table.add_column(self._t("terminal.table_col_status"), justify="center", width=12)
 
         for item in successful:
             summary_table.add_row(
                 str(item.get("index", "-")),
-                item.get("title", "Sin título"),
-                "[bold green]Completado[/bold green]"
+                item.get("title", self._t("terminal.untitled")),
+                f"[bold green]{self._t('terminal.status_completed')}[/bold green]"
             )
 
         for item in failed:
             summary_table.add_row(
                 str(item.get("index", "-")),
-                item.get("title", "Sin título"),
-                "[bold red]Falló[/bold red]"
+                item.get("title", self._t("terminal.untitled")),
+                f"[bold red]{self._t('terminal.status_failed')}[/bold red]"
             )
 
         self.console.print(summary_table)
 
         stats_text = (
-            f"[bold]Total en playlist:[/bold] {total_found}  |  "
-            f"[bold green]Exitosas:[/bold green] {len(successful)}  |  "
-            f"[bold red]Fallidas:[/bold red] {len(failed)}\n"
-            f"[dim]Destino: {output_dir.resolve()}[/dim]"
+            f"[bold]{self._t('terminal.playlist_total')}:[/bold] {total_found}  |  "
+            f"[bold green]{self._t('terminal.playlist_successful')}:[/bold green] {len(successful)}  |  "
+            f"[bold red]{self._t('terminal.playlist_failed')}:[/bold red] {len(failed)}\n"
+            f"[dim]{self._t('terminal.destination')}: {output_dir.resolve()}[/dim]"
         )
         self.console.print(Panel(stats_text, border_style="magenta", padding=(0, 1)))
 
     def show_downloads_table(self, downloads: List[AudioFileInfo]) -> None:
         """Render structured table displaying locally downloaded audio tracks."""
         table = Table(
-            title="🎵 Biblioteca de Descargas",
+            title=self._t("terminal.table_library"),
             header_style="bold cyan",
             border_style="blue"
         )
-        table.add_column("Archivo", style="bold white")
-        table.add_column("Formato", justify="center", style="bold green", width=10)
-        table.add_column("Tamaño", justify="right", style="yellow", width=14)
-        table.add_column("Fecha", justify="center", style="dim white", width=18)
+        table.add_column(self._t("terminal.table_col_name"), style="bold white")
+        table.add_column(self._t("terminal.table_col_format"), justify="center", style="bold green", width=10)
+        table.add_column(self._t("terminal.table_col_size"), justify="right", style="yellow", width=14)
+        table.add_column(self._t("terminal.table_col_date"), justify="center", style="dim white", width=18)
 
         for item in downloads:
             size_mb = item.size_bytes / (1024 * 1024)
@@ -332,8 +346,8 @@ class TerminalView:
         """Display friendly notification when no downloaded tracks exist."""
         self.console.print(
             Panel(
-                Text("No se encontraron archivos de audio descargados en la carpeta de salida.", style="dim italic"),
-                title="Biblioteca Local",
+                Text(self._t("terminal.no_audio_files"), style="dim italic"),
+                title=self._t("terminal.panel_library"),
                 border_style="blue",
                 padding=(1, 2)
             )
@@ -368,17 +382,17 @@ class TerminalView:
         desc = event.message
         if not desc:
             if event.phase == DownloadPhase.PREPARING:
-                desc = "Consultando información del recurso..."
+                desc = self._t("terminal.download_preparing")
             elif event.phase == DownloadPhase.DOWNLOADING:
-                desc = f"Descargando audio: {event.item_title or 'stream'}"
+                desc = self._t("terminal.download_progress_desc", item=event.item_title or "stream")
             elif event.phase == DownloadPhase.CONVERTING:
-                desc = "Convirtiendo audio vía FFmpeg..."
+                desc = self._t("terminal.convert_progress")
             elif event.phase == DownloadPhase.METADATA:
-                desc = "Inyectando metadatos y carátula..."
+                desc = self._t("terminal.metadata_progress")
             elif event.phase == DownloadPhase.COMPLETED:
-                desc = "Descarga completada."
+                desc = self._t("terminal.download_complete")
             else:
-                desc = "Procesando audio..."
+                desc = self._t("terminal.clearing_progress")
 
         if event.current_item and event.total_items:
             prefix = f"[{event.current_item}/{event.total_items}] "
@@ -398,24 +412,28 @@ class TerminalView:
     def show_search_results(self, results: List[Dict[str, Any]]) -> None:
         """Display search results in terminal format."""
         if not results:
-            self.show_info("No se encontraron resultados de búsqueda.")
+            self.show_info(self._t("terminal.search_no_results"))
             return
 
-        table = Table(title="Resultados de Búsqueda", header_style="bold cyan", border_style="blue")
-        table.add_column("#", justify="center", width=4)
-        table.add_column("Título", style="white")
-        table.add_column("Duración", justify="center", width=10)
+        table = Table(
+            title=self._t("terminal.table_search_results"),
+            header_style="bold cyan",
+            border_style="blue"
+        )
+        table.add_column(self._t("terminal.table_col_number"), justify="center", width=4)
+        table.add_column(self._t("terminal.table_col_title"), style="white")
+        table.add_column(self._t("terminal.table_col_duration"), justify="center", width=10)
 
         for idx, item in enumerate(results, start=1):
-            table.add_row(str(idx), item.get("title", "Desconocido"), item.get("duration_str", "N/A"))
+            table.add_row(str(idx), item.get("title", self._t("terminal.unknown")), item.get("duration_str", "N/A"))
         self.console.print(table)
 
     def show_queue_state(self, queue: List[Any]) -> None:
         """Display queue state in terminal format."""
         if not queue:
-            self.show_info("La cola de descargas está vacía.")
+            self.show_info(self._t("terminal.queue_empty"))
             return
-        self.show_info(f"Cola de descargas: {len(queue)} elemento(s) pendiente(s).")
+        self.show_info(self._t("terminal.queue_pending", count=len(queue)))
 
     def show_toast(self, message: str) -> None:
         """Display brief toast message as terminal info."""
@@ -424,7 +442,7 @@ class TerminalView:
     def show_modal_error(self, title: str, message: str, buttons: List[str]) -> str:
         """Display error panel and return the first default action button."""
         self.show_error(f"{title}: {message}")
-        return buttons[0] if buttons else "Aceptar"
+        return buttons[0] if buttons else self._t("terminal.accept")
 
     def navigate_to_section(self, section: str) -> None:
         """Handle section navigation in terminal (informational)."""

@@ -168,7 +168,8 @@ class GUIController:
 
         try:
             # Ejecutar descarga con motor desacoplado
-            if is_playlist_url(item.url_or_query):
+            is_playlist = is_playlist_url(item.url_or_query)
+            if is_playlist:
                 res = download_playlist(
                     playlist_url=item.url_or_query,
                     output_dir=self.output_dir,
@@ -196,7 +197,10 @@ class GUIController:
                     final_state = list(self.cola_descargas)
 
                 self.view.show_queue_state(final_state)
-                self.view.show_single_success(res)
+                if is_playlist:
+                    self.view.show_playlist_summary(res, self.output_dir)
+                else:
+                    self.view.show_single_success(res)
             else:
                 # Fallo operativo
                 error_msg = res.get("message") or res.get("error") or "Error durante la descarga"

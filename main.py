@@ -3,7 +3,9 @@ from pathlib import Path
 from config import DOWNLOADS_DIR
 from controllers.download_controller import DownloadController
 from ui.cli import parse_arguments
+from ui.cli import resolve_active_language
 from ui.terminal_view import TerminalView
+from utils.i18n import resolve_i18n_message
 
 logger = logging.getLogger("coda.main")
 
@@ -24,6 +26,7 @@ def launch_gui(output_dir: Path) -> None:
 
 
 def main() -> None:
+    active_lang = resolve_active_language()
     try:
         logger.info("Iniciando aplicación Coda.")
         args = parse_arguments()
@@ -38,7 +41,7 @@ def main() -> None:
         else:
             launch_gui(output_dir)
     except KeyboardInterrupt:
-        print("\nOperación cancelada.")
+        print(f"\n{resolve_i18n_message(active_lang, 'cli.operation_cancelled')}")
         sys.exit(0)
     except Exception as e:
         logger.critical(f"Fallo crítico en main(): {e}", exc_info=True)

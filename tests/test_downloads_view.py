@@ -384,3 +384,95 @@ def test_build_downloads_view_completed_state_suppressed_when_queue_pending():
     # Success screen suppressed because next queue item is waiting
     assert not any("Descarga exitosa" in t for t in texts)
     assert any("En cola de espera" in t for t in texts)
+
+
+def test_get_localized_phase_description_all_phases_es_and_en():
+    from ui.gui.views.downloads_view import get_localized_phase_description
+
+    # Spanish
+    assert get_localized_phase_description(DownloadPhase.PREPARING, "es") == "Preparación"
+    assert get_localized_phase_description(DownloadPhase.DOWNLOADING, "es") == "Transferencia"
+    assert get_localized_phase_description(DownloadPhase.CONVERTING, "es") == "Conversión"
+    assert get_localized_phase_description(DownloadPhase.METADATA, "es") == "Metadatos"
+    assert get_localized_phase_description(DownloadPhase.COMPLETED, "es") == "Completado"
+    assert get_localized_phase_description(DownloadPhase.ERROR, "es") == "Error"
+
+    # English
+    assert get_localized_phase_description(DownloadPhase.PREPARING, "en") == "Preparing"
+    assert get_localized_phase_description(DownloadPhase.DOWNLOADING, "en") == "Downloading"
+    assert "Convert" in get_localized_phase_description(DownloadPhase.CONVERTING, "en")
+    assert get_localized_phase_description(DownloadPhase.METADATA, "en") == "Metadata"
+    assert get_localized_phase_description(DownloadPhase.COMPLETED, "en") == "Completed"
+    assert get_localized_phase_description(DownloadPhase.ERROR, "en") == "Error"
+
+
+def test_build_downloads_view_i18n_translation_english():
+    view = build_downloads_view(
+        active_item=None,
+        progress_event=None,
+        lang="en",
+        theme_mode="dark",
+    )
+
+    texts: List[str] = []
+
+    def extract_texts(ctrl):
+        if hasattr(ctrl, "value") and ctrl.value:
+            texts.append(str(ctrl.value))
+        if hasattr(ctrl, "content") and ctrl.content:
+            extract_texts(ctrl.content)
+        if hasattr(ctrl, "controls") and ctrl.controls:
+            for child in ctrl.controls:
+                extract_texts(child)
+
+    extract_texts(view)
+
+    # In English: "Downloads", "No active downloads"
+    assert any("Downloads" in t for t in texts)
+    assert any("No active downloads" in t for t in texts)
+
+
+def test_build_downloads_view_active_download_localized_labels_en():
+    active_item = QueueItem(
+        item_id="item-en-1",
+        title="Active Song EN",
+        url_or_query="https://youtube.com/watch?v=123",
+        platform="youtube",
+        audio_format="mp3",
+        quality="best",
+        playlist_limit=0,
+        duration_str="03:45",
+        status=QueueItemStatus.ACTIVE,
+    )
+    progress_event = ProgressEvent(
+        phase=DownloadPhase.CONVERTING,
+        percentage=None,
+        speed_bytes_sec=None,
+        eta_seconds=None,
+    )
+
+    view = build_downloads_view(
+        active_item=active_item,
+        progress_event=progress_event,
+        lang="en",
+        theme_mode="light",
+    )
+
+    texts: List[str] = []
+
+    def extract_texts(ctrl):
+        if hasattr(ctrl, "value") and ctrl.value:
+            texts.append(str(ctrl.value))
+        if hasattr(ctrl, "content") and ctrl.content:
+            extract_texts(ctrl.content)
+        if hasattr(ctrl, "controls") and ctrl.controls:
+            for child in ctrl.controls:
+                extract_texts(child)
+
+    extract_texts(view)
+
+    # Should contain "Converting", "Speed:", "Remaining:", "Cancel"
+    assert any("Converting" in t for t in texts)
+    assert any("Speed:" in t for t in texts)
+    assert any("Cancel" in t for t in texts)
+

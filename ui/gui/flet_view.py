@@ -1,3 +1,4 @@
+from datetime import datetime
 import logging
 import os
 import time
@@ -9,6 +10,7 @@ import config
 from core.events import DownloadPhase, ProgressEvent
 from core.queue_manager import QueueItem, QueueItemStatus
 from ui.gui.theme import (
+    get_theme_palette,
     BG_DARK,
     SURFACE_COLOR,
     ACCENT_COLOR,
@@ -24,9 +26,17 @@ from ui.gui.views.files_view import build_files_view
 from ui.gui.views.home_view import build_home_view
 from ui.gui.views.options_view import build_options_view
 from ui.gui.views.search_view import build_search_view
+from ui.gui.views.settings_view import build_settings_view
 from ui.gui.views.sidebar import build_sidebar
 from ui.view_interface import ViewInterface
 from utils.file_manager import AudioFileInfo
+from utils.i18n import resolve_i18n_message
+from utils.settings_manager import (
+    load_settings_or_default,
+    save_settings_atomic,
+    create_default_settings,
+    format_last_updated_notice,
+)
 from utils.validator import is_playlist_url
 
 logger = logging.getLogger(__name__)
@@ -38,7 +48,14 @@ class FletView:
     Manages the window frame, sidebar navigation, dynamic central panels, and toasts/modals.
     """
 
-    def __init__(self):
+    def __init__(self, settings_file: Optional[Path] = None):
+        self.settings_file: Path = settings_file or config.SETTINGS_FILE
+        loaded_settings, _ = load_settings_or_default(self.settings_file, datetime.now())
+        self.settings: Dict[str, Any] = loaded_settings
+        self.current_theme: str = self.settings.get("theme", "dark")
+        self.current_lang: str = self.settings.get("language", "es")
+        self._home_draft_input: str = ""
+
         self.page: Optional[ft.Page] = None
         self.current_section: str = "inicio"
         self.queue_items: List[Any] = []
@@ -69,10 +86,13 @@ class FletView:
     def init_page(self, page: ft.Page) -> None:
         """Configura la ventana principal y ensambla el layout raíz con Flet."""
         self.page = page
-        self.page.title = "CODA · Tu música, en tus archivos."
-        self.page.theme_mode = ft.ThemeMode.DARK
-        self.page.theme = build_coda_theme()
-        self.page.bgcolor = BG_DARK
+        pal = get_theme_palette(self.current_theme)
+
+        title_suffix = "Your music, in your files." if self.current_lang == "en" else "Tu música, en tus archivos."
+        self.page.title = f"CODA · {title_suffix}"
+        self.page.theme_mode = ft.ThemeMode.LIGHT if self.current_theme == "light" else ft.ThemeMode.DARK
+        self.page.theme = build_coda_theme(self.current_theme)
+        self.page.bgcolor = pal["bg_app"]
         self.page.padding = ft.Padding.all(0)
 
         # Configuración de ventana nativa de escritorio
@@ -96,7 +116,7 @@ class FletView:
         self._rebuild_sidebar()
         self._content_container = ft.Container(
             expand=True,
-            bgcolor=BG_DARK,
+            bgcolor=pal["bg_app"],
             content=self._get_section_content(self.current_section),
         )
 
@@ -196,18 +216,23 @@ class FletView:
         except Exception:
             pass
 
-    def _rebuild_sidebar(self) -> None:
+    def _rebuild_sidebar(self, *, update: bool = True) -> None:
         """Reconstruye el sidebar manteniendo el estado de sección y conteo de cola."""
         sidebar_ctrl = build_sidebar(
             current_section=self.current_section,
             queue_count=len(self.queue_items),
             on_navigate=self.navigate_to_section,
+            lang=self.current_lang,
+            theme_mode=self.current_theme,
         )
         if self._sidebar_container is None:
             self._sidebar_container = sidebar_ctrl
         else:
             self._sidebar_container.content = sidebar_ctrl.content
-            self._safe_update(self._sidebar_container)
+            self._sidebar_container.bgcolor = sidebar_ctrl.bgcolor
+            self._sidebar_container.border = sidebar_ctrl.border
+            if update:
+                self._safe_update(self._sidebar_container)
 
     def _handle_analyze_url(self, clean_url: str) -> None:
         """Callback al analizar una URL válida desde Inicio."""
@@ -286,17 +311,26 @@ class FletView:
                 on_analyze=self._handle_analyze_url,
                 on_error=lambda title, msg: self.show_modal_error(title, msg, ["Aceptar"]),
                 downloads_dir=self.output_dir,
+                initial_query=self._home_draft_input,
+                on_query_change=self._handle_draft_query_change,
+                lang=self.current_lang,
+                theme_mode=self.current_theme,
             )
 
         elif section_key == "busqueda":
             return build_search_view(
-                initial_query="",
+                initial_query=getattr(self, "draft_search_query", ""),
                 results=self.search_results,
                 is_loading=self.is_searching,
                 on_mode_change=lambda mode: self.navigate_to_section("inicio" if mode == "paste" else "busqueda"),
                 on_search=lambda term: self.controller.buscar_por_nombre(term) if self.controller else None,
                 on_select_track=self._handle_select_track_from_search,
-                on_error=lambda title, msg: self.show_modal_error(title, msg, ["Aceptar"]),
+                on_error=lambda title, msg: self.show_modal_error(
+                    title, msg, ["OK" if self.current_lang == "en" else "Aceptar"]
+                ),
+                on_query_change=self._handle_search_draft_query_change,
+                lang=self.current_lang,
+                theme_mode=self.current_theme,
             )
 
         elif section_key == "opciones":
@@ -326,6 +360,8 @@ class FletView:
                 on_remove_from_queue=lambda item_id: self.controller.remover_de_cola(item_id) if self.controller else None,
                 on_open_folder=self._open_downloads_folder,
                 on_new_download=lambda: self.navigate_to_section("inicio"),
+                lang=self.current_lang,
+                theme_mode=self.current_theme,
             )
 
         elif section_key == "archivos":
@@ -333,6 +369,23 @@ class FletView:
                 downloads_dir=self.output_dir,
                 on_open_folder=self._open_downloads_folder,
                 on_new_download=lambda: self.navigate_to_section("inicio"),
+                lang=self.current_lang,
+                theme_mode=self.current_theme,
+            )
+
+        elif section_key == "ajustes":
+            last_mod_str = format_last_updated_notice(
+                self.settings.get("updated_at"),
+                datetime.now(),
+                self.current_lang,
+            )
+            return build_settings_view(
+                current_theme=self.current_theme,
+                current_lang=self.current_lang,
+                last_updated_str=last_mod_str,
+                on_theme_change=self.handle_theme_change,
+                on_language_change=self.handle_language_change,
+                on_reset_click=self.handle_reset_settings,
             )
 
         # Fallback genérico si se solicita una sección desconocida
@@ -348,6 +401,139 @@ class FletView:
             expand=True,
         )
         return placeholder
+
+    def _handle_draft_query_change(self, query: str) -> None:
+        """Actualiza el borrador del campo de texto de Inicio en memoria."""
+        self._home_draft_input = query
+
+    def _handle_search_draft_query_change(self, query: str) -> None:
+        """Actualiza el borrador del campo de texto de Búsqueda en memoria."""
+        self.draft_search_query = query
+
+    def handle_theme_change(self, new_theme: str) -> None:
+        """Conmuta el tema cromático en caliente, actualiza la página y persiste en settings.json."""
+        if new_theme not in config.SUPPORTED_THEMES:
+            return
+
+        self.current_theme = new_theme
+        self.settings["theme"] = new_theme
+
+        # Persistir atómicamente
+        self._persist_settings()
+
+        if self.page:
+            pal = get_theme_palette(self.current_theme)
+            self.page.theme_mode = ft.ThemeMode.LIGHT if self.current_theme == "light" else ft.ThemeMode.DARK
+            self.page.theme = build_coda_theme(self.current_theme)
+            self.page.bgcolor = pal["bg_app"]
+            if self._content_container:
+                self._content_container.bgcolor = pal["bg_app"]
+                self._content_container.content = self._get_section_content(self.current_section)
+            self._rebuild_sidebar()
+            self._safe_update()
+
+    def handle_language_change(self, new_lang: str) -> None:
+        """Conmuta el idioma de la aplicación en caliente, actualiza la interfaz y persiste en settings.json."""
+        if new_lang not in config.SUPPORTED_LANGUAGES:
+            return
+
+        self.current_lang = new_lang
+        self.settings["language"] = new_lang
+
+        # Persistir atómicamente
+        self._persist_settings()
+
+        if self.page:
+            title_suffix = "Your music, in your files." if self.current_lang == "en" else "Tu música, en tus archivos."
+            self.page.title = f"CODA · {title_suffix}"
+            if self._content_container:
+                self._content_container.content = self._get_section_content(self.current_section)
+            self._rebuild_sidebar(update=False)
+            self._safe_update()
+
+    def handle_reset_settings(self) -> None:
+        """Muestra el diálogo modal centrado de confirmación para restablecer ajustes."""
+        if not self.page:
+            return
+
+        pal = get_theme_palette(self.current_theme)
+        title_txt = resolve_i18n_message(self.current_lang, "settings.dialog.reset_title")
+        msg_txt = resolve_i18n_message(self.current_lang, "settings.dialog.reset_message")
+        cancel_txt = resolve_i18n_message(self.current_lang, "settings.dialog.cancel")
+        confirm_txt = resolve_i18n_message(self.current_lang, "settings.dialog.confirm_reset")
+
+        def handle_cancel_reset(_):
+            if hasattr(self.page, "pop_dialog"):
+                self.page.pop_dialog()
+            dialog.open = False
+            self._safe_update(dialog)
+
+        def handle_confirm_reset(_):
+            if hasattr(self.page, "pop_dialog"):
+                self.page.pop_dialog()
+            dialog.open = False
+            self._safe_update(dialog)
+
+            # Restablecer a valores de fábrica
+            defaults = create_default_settings(datetime.now())
+            self.settings = defaults
+            self.current_theme = defaults["theme"]
+            self.current_lang = defaults["language"]
+
+            self._persist_settings()
+
+            # Refrescar UI completa
+            pal_reset = get_theme_palette(self.current_theme)
+            self.page.theme_mode = ft.ThemeMode.DARK
+            self.page.theme = build_coda_theme(self.current_theme)
+            self.page.bgcolor = pal_reset["bg_app"]
+            title_suffix = "Tu música, en tus archivos."
+            self.page.title = f"CODA · {title_suffix}"
+            if self._content_container:
+                self._content_container.bgcolor = pal_reset["bg_app"]
+                self._content_container.content = self._get_section_content(self.current_section)
+            self._rebuild_sidebar()
+            self._safe_update()
+
+            success_notice = resolve_i18n_message(self.current_lang, "settings.notice.reset_success")
+            self.show_toast(success_notice)
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text(title_txt, weight=ft.FontWeight.BOLD, color=pal["text_primary"]),
+            content=ft.Text(msg_txt, color=pal["text_muted"], size=13),
+            bgcolor=pal["surface"],
+            actions=[
+                ft.TextButton(
+                    key="cancel_reset_btn",
+                    content=ft.Text(cancel_txt, color=pal["text_muted"]),
+                    on_click=handle_cancel_reset,
+                ),
+                ft.FilledButton(
+                    key="confirm_reset_btn",
+                    content=ft.Text(confirm_txt, color=pal["text_primary"], weight=ft.FontWeight.BOLD),
+                    bgcolor=pal["accent"],
+                    on_click=handle_confirm_reset,
+                ),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+
+        if hasattr(self.page, "show_dialog"):
+            self.page.show_dialog(dialog)
+
+    def _persist_settings(self) -> None:
+        """Persiste la configuración actual de forma atómica capturando errores de I/O."""
+        saved = save_settings_atomic(self.settings_file, self.settings, datetime.now())
+        if isinstance(saved, dict) and isinstance(saved.get("datos"), dict):
+            # Conservar en memoria los datos normalizados, no el sobre de resultado I/O.
+            self.settings = saved["datos"]
+            if not saved.get("en_disco", True):
+                err_msg = resolve_i18n_message(self.current_lang, "settings.notice.disk_error")
+                self.show_toast(err_msg)
+        else:
+            err_msg = resolve_i18n_message(self.current_lang, "settings.notice.disk_error")
+            self.show_toast(err_msg)
 
     def _open_downloads_folder(self) -> None:
         """Abre la carpeta de descargas en el explorador nativo."""
@@ -514,8 +700,11 @@ class FletView:
             self._safe_update(self._content_container)
 
     def show_playlist_summary(self, summary: Dict[str, Any], output_dir: Path) -> None:
-        total = summary.get("total", 0)
-        self.show_toast(f"Playlist completada: {total} pista(s)")
+        successful = summary.get("successful")
+        total = len(successful) if successful is not None else summary.get("total", 0)
+        self.show_toast(resolve_i18n_message(
+            self.current_lang, "downloads.playlist_completed", {"total": total},
+        ))
 
     def show_downloads_table(self, downloads: List[AudioFileInfo]) -> None:
         pass

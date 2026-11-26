@@ -1,4 +1,19 @@
 from pathlib import Path
+import re
+
+
+def _constitution_rule(number: int) -> str:
+    """Read one numbered rule and normalize Markdown and whitespace."""
+    path = Path(__file__).resolve().parents[1] / "docs" / "constitution.md"
+    content = path.read_text(encoding="utf-8")
+    rules = re.split(r"(?m)^\s*(\d+)\.\s+", content)
+    bodies = [
+        body for index, body in zip(rules[1::2], rules[2::2])
+        if index == str(number)
+    ]
+    assert len(bodies) == 1, f"Rule {number} must appear exactly once"
+    return " ".join(bodies[0].replace("**", "").replace("`", "").split()).casefold()
+
 
 def test_constitution_rule_4_allows_controller_and_mock_tests():
     """
@@ -39,3 +54,46 @@ def test_constitution_rule_1_authorizes_flet_gui_dependency():
     assert memory_path.exists(), "MEMORY.md debe existir"
     mem_content = memory_path.read_text(encoding="utf-8").lower()
     assert "flet" in mem_content, "MEMORY.md debe justificar el uso de flet"
+
+
+def test_constitution_rule_5_authorizes_settings_json():
+    """
+    Verifica que la Regla 5 de docs/constitution.md haya sido enmendada
+    para autorizar formalmente el archivo local de configuración de usuario settings.json.
+    """
+    rule = _constitution_rule(5)
+    _, _, policy = rule.partition(". ")
+    assert policy == (
+        "coda solo escribe dentro de downloads/, app.log y el archivo local de "
+        "configuración settings.json. nunca modifica, lee ni elimina archivos "
+        "fuera de esas rutas."
+    ), "Rule 5 must preserve the closed list of authorized paths"
+
+    import config
+    assert hasattr(config, "SETTINGS_FILE"), "config debe definir SETTINGS_FILE"
+    assert config.SETTINGS_FILE.name == "settings.json", "SETTINGS_FILE debe llamarse settings.json"
+    assert hasattr(config, "DEFAULT_THEME"), "config debe definir DEFAULT_THEME"
+    assert config.DEFAULT_THEME == "dark", "DEFAULT_THEME debe ser 'dark'"
+    assert hasattr(config, "DEFAULT_LANGUAGE"), "config debe definir DEFAULT_LANGUAGE"
+    assert config.DEFAULT_LANGUAGE == "es", "DEFAULT_LANGUAGE debe ser 'es'"
+    assert hasattr(config, "SUPPORTED_THEMES"), "config debe definir SUPPORTED_THEMES"
+    assert hasattr(config, "SUPPORTED_LANGUAGES"), "config debe definir SUPPORTED_LANGUAGES"
+
+
+def test_constitution_rule_6_authorizes_i18n():
+    """
+    Verifica que la Regla 6 de docs/constitution.md haya sido enmendada
+    para autorizar la internacionalización (i18n) y soporte en inglés a elección del usuario.
+    """
+    rule = _constitution_rule(6)
+    assert (
+        "mensajes, menús y errores en pantalla van en español por defecto, "
+        "autorizando la internacionalización (i18n) a idioma inglés a elección "
+        "explícita del usuario mediante la configuración."
+    ) in rule, "Rule 6 must retain Spanish by default and require explicit opt-in to English"
+    assert "nombres de funciones, variables y logs técnicos van estrictamente en inglés." in rule
+
+    memory_path = Path(__file__).resolve().parent.parent / "MEMORY.md"
+    mem_content = memory_path.read_text(encoding="utf-8").lower()
+    assert "settings.json" in mem_content, "MEMORY.md debe documentar la justificación de settings.json"
+    assert "i18n" in mem_content or "internacionalización" in mem_content, "MEMORY.md debe documentar la justificación de internacionalización"

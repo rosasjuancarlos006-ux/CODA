@@ -15,6 +15,13 @@ DEFAULT_AUDIO_QUALITY = "192"  # kbps
 # Límite por defecto para playlists (0 = sin límite, descargar todas)
 DEFAULT_PLAYLIST_LIMIT = 0
 
+# Configuración de usuario persistente (Ajustes)
+SETTINGS_FILE = BASE_DIR / "settings.json"
+DEFAULT_THEME = "dark"
+DEFAULT_LANGUAGE = "es"
+SUPPORTED_THEMES = ("dark", "light")
+SUPPORTED_LANGUAGES = ("es", "en")
+
 # Configuración de Logging centralizado en app.log
 LOG_FILE = BASE_DIR / "app.log"
 

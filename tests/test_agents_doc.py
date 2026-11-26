@@ -36,3 +36,18 @@ def test_agents_doc_reflects_gui_architecture_and_components():
     assert "queue_manager" in content, "AGENTS.md debe contener queue_manager"
     assert "ui/gui" in content, "AGENTS.md debe documentar ui/gui"
     assert "theme.py" in content, "AGENTS.md debe documentar theme.py"
+
+
+def test_agents_doc_describes_settings_and_constitutional_amendments():
+    content = (Path(__file__).resolve().parents[1] / "AGENTS.md").read_text(encoding="utf-8")
+    for term in (
+        "## Ajustes",
+        "Modo Oscuro",
+        "Modo Claro",
+        "español por defecto",
+        "inglés por elección explícita",
+        "`settings.json`",
+        "Regla 5",
+        "Regla 6",
+    ):
+        assert term in content, f"AGENTS.md must document {term}"

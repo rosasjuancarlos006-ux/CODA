@@ -57,7 +57,7 @@ def test_build_home_view_contains_expected_texts():
     extract_texts(view)
 
     # Cabecera
-    assert any("Descarga tu música" in t for t in texts)
+    assert any("Descargar música" in t or "Descarga tu música" in t for t in texts)
     # Conmutador de modo
     assert any("Pegar enlace" in t for t in texts)
     assert any("Buscar por nombre" in t for t in texts)
@@ -230,3 +230,94 @@ def test_build_home_view_recent_downloads_table(tmp_path: Path):
 
     extract_texts(view)
     assert any("Mi Cancion.mp3" in t for t in texts)
+
+
+def test_build_home_view_preserves_initial_query_and_reports_changes():
+    reported_drafts = []
+
+    def on_query_change(draft: str):
+        reported_drafts.append(draft)
+
+    initial_test_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    view = build_home_view(
+        initial_query=initial_test_url,
+        on_query_change=on_query_change,
+        lang="es",
+        theme_mode="dark",
+    )
+
+    url_field: Optional[ft.TextField] = None
+
+    def find_textfield(ctrl):
+        nonlocal url_field
+        if isinstance(ctrl, ft.TextField):
+            url_field = ctrl
+        if hasattr(ctrl, "content") and ctrl.content:
+            find_textfield(ctrl.content)
+        if hasattr(ctrl, "controls") and ctrl.controls:
+            for child in ctrl.controls:
+                find_textfield(child)
+
+    find_textfield(view)
+    assert url_field is not None
+    assert url_field.value == initial_test_url
+
+    # Simulate user typing in TextField
+    url_field.value = "https://music.youtube.com/watch?v=test"
+    if url_field.on_change:
+        # Create a mock control event
+        class MockEvent:
+            control = url_field
+            data = "https://music.youtube.com/watch?v=test"
+
+        url_field.on_change(MockEvent())
+
+    assert len(reported_drafts) == 1
+    assert reported_drafts[0] == "https://music.youtube.com/watch?v=test"
+
+
+def test_build_home_view_i18n_translation_english():
+    view = build_home_view(lang="en")
+
+    texts: List[str] = []
+
+    def extract_texts(ctrl):
+        if hasattr(ctrl, "value") and ctrl.value:
+            texts.append(str(ctrl.value))
+        if hasattr(ctrl, "content") and ctrl.content:
+            extract_texts(ctrl.content)
+        if hasattr(ctrl, "controls") and ctrl.controls:
+            for child in ctrl.controls:
+                extract_texts(child)
+
+    extract_texts(view)
+
+    # In English, expected translated strings:
+    # "Paste link" or "Analyze link" or "Search by name" or "Recent downloads"
+    assert any("Search by name" in t for t in texts)
+    assert any("Analyze link" in t or "Analyze" in t for t in texts)
+    assert any("Recent downloads" in t for t in texts)
+
+
+def test_build_home_view_theme_adaptation_light():
+    view = build_home_view(theme_mode="light")
+    assert isinstance(view, ft.Container)
+    # Background and surfaces should adapt without error
+    from ui.gui.theme import get_theme_palette
+    palette_light = get_theme_palette("light")
+    # Checking that root or inner surfaces use light theme elements
+    found_light_surface = False
+
+    def inspect_colors(ctrl):
+        nonlocal found_light_surface
+        if hasattr(ctrl, "bgcolor") and ctrl.bgcolor == palette_light["surface"]:
+            found_light_surface = True
+        if hasattr(ctrl, "content") and ctrl.content:
+            inspect_colors(ctrl.content)
+        if hasattr(ctrl, "controls") and ctrl.controls:
+            for child in ctrl.controls:
+                inspect_colors(child)
+
+    inspect_colors(view)
+    assert found_light_surface is True
+

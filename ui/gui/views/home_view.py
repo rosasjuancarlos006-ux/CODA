@@ -5,12 +5,7 @@ import flet as ft
 
 import config
 from ui.gui.theme import (
-    BG_DARK,
-    SURFACE_COLOR,
-    ACCENT_COLOR,
-    TEXT_PRIMARY,
-    TEXT_MUTED,
-    BORDER_COLOR,
+    get_theme_palette,
     RADIUS_CONTAINER,
     RADIUS_BUTTON,
     RADIUS_BADGE,
@@ -19,6 +14,7 @@ from ui.gui.theme import (
     META_SIZE,
 )
 from utils.file_manager import scan_downloaded_audio_metadata
+from utils.i18n import resolve_i18n_message
 from utils.validator import clean_mixed_url, is_valid_youtube_url
 
 logger = logging.getLogger(__name__)
@@ -43,27 +39,43 @@ def build_home_view(
     on_error: Optional[Callable[[str, str], None]] = None,
     clipboard_getter: Optional[Callable[[], str]] = None,
     downloads_dir: Optional[Path] = None,
+    initial_query: str = "",
+    on_query_change: Optional[Callable[[str], None]] = None,
+    lang: str = "es",
+    theme_mode: str = "dark",
 ) -> ft.Container:
     """
     Construye la vista de Inicio (HomeView) para Coda con validación,
-    poda de enlaces y tabla de descargas recientes.
+    poda de enlaces, preservación de borrador y tabla de descargas recientes.
     """
+    pal = get_theme_palette(theme_mode)
     get_clipboard = clipboard_getter or _default_clipboard_getter
     target_dir = downloads_dir or config.DOWNLOADS_DIR
+
+    # Textos i18n
+    txt_title = resolve_i18n_message(lang, "home.title")
+    txt_subtitle = resolve_i18n_message(lang, "home.subtitle")
+    txt_paste_tab_full = resolve_i18n_message(lang, "home.paste_tab")
+    txt_search_tab = resolve_i18n_message(lang, "home.search_mode_button")
+    txt_placeholder = resolve_i18n_message(lang, "home.url_placeholder")
+    txt_paste_btn = resolve_i18n_message(lang, "home.paste_button")
+    txt_analyze_btn = resolve_i18n_message(lang, "home.analyze_button")
+    txt_recent_title = resolve_i18n_message(lang, "home.recent_downloads_title")
+    txt_empty_recent = resolve_i18n_message(lang, "home.empty_recent")
 
     # 1. Cabecera
     header_col = ft.Column(
         controls=[
             ft.Text(
-                "Descarga tu música",
+                txt_title,
                 size=TITLE_SIZE,
                 weight=ft.FontWeight.BOLD,
-                color=TEXT_PRIMARY,
+                color=pal["text_primary"],
             ),
             ft.Text(
-                "Pega el enlace o busca canciones y playlists de YouTube y YouTube Music para guardarlas en tu equipo.",
+                txt_subtitle,
                 size=SUBTITLE_SIZE,
-                color=TEXT_MUTED,
+                color=pal["text_muted"],
             ),
         ],
         spacing=6,
@@ -74,14 +86,14 @@ def build_home_view(
         data="paste_mode",
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.LINK_ROUNDED, size=16, color=TEXT_PRIMARY),
-                ft.Text("Pegar enlace", size=13, weight=ft.FontWeight.W_600, color=TEXT_PRIMARY),
+                ft.Icon(ft.Icons.LINK_ROUNDED, size=16, color=pal["text_primary"]),
+                ft.Text(txt_paste_tab_full, size=13, weight=ft.FontWeight.W_600, color=pal["text_primary"]),
             ],
             spacing=6,
             alignment=ft.MainAxisAlignment.CENTER,
         ),
-        bgcolor=ft.Colors.with_opacity(0.15, ACCENT_COLOR),
-        border=ft.Border.all(1, ACCENT_COLOR),
+        bgcolor=ft.Colors.with_opacity(0.15, pal["accent"]),
+        border=ft.Border.all(1, pal["accent"]),
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         padding=ft.Padding.symmetric(horizontal=16, vertical=8),
         on_click=lambda _: on_mode_change("paste") if on_mode_change else None,
@@ -91,14 +103,14 @@ def build_home_view(
         data="search_mode",
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.SEARCH_ROUNDED, size=16, color=TEXT_MUTED),
-                ft.Text("Buscar por nombre", size=13, weight=ft.FontWeight.W_500, color=TEXT_MUTED),
+                ft.Icon(ft.Icons.SEARCH_ROUNDED, size=16, color=pal["text_muted"]),
+                ft.Text(txt_search_tab, size=13, weight=ft.FontWeight.W_500, color=pal["text_muted"]),
             ],
             spacing=6,
             alignment=ft.MainAxisAlignment.CENTER,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=pal["surface"],
+        border=ft.Border.all(1, pal["border"]),
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         padding=ft.Padding.symmetric(horizontal=16, vertical=8),
         on_click=lambda _: on_mode_change("search") if on_mode_change else None,
@@ -109,22 +121,31 @@ def build_home_view(
         spacing=10,
     )
 
+    def handle_text_change(e):
+        val = e.control.value if hasattr(e, "control") and hasattr(e.control, "value") else ""
+        if on_query_change:
+            on_query_change(val)
+
     # 3. Campo de entrada para enlace con botón de pegar y acción de análisis
     url_input = ft.TextField(
-        hint_text="https://www.youtube.com/watch?v=... o https://music.youtube.com/...",
-        hint_style=ft.TextStyle(color=TEXT_MUTED, size=13),
-        text_style=ft.TextStyle(color=TEXT_PRIMARY, size=13),
+        value=initial_query,
+        hint_text=txt_placeholder,
+        hint_style=ft.TextStyle(color=pal["text_muted"], size=13),
+        text_style=ft.TextStyle(color=pal["text_primary"], size=13),
         bgcolor=ft.Colors.TRANSPARENT,
         border=ft.NoInputBorder(),
         focused_border_color=ft.Colors.TRANSPARENT,
         expand=True,
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=12),
+        on_change=handle_text_change,
     )
 
     def handle_paste(_):
         pasted = get_clipboard()
         if pasted:
             url_input.value = pasted.strip()
+            if on_query_change:
+                on_query_change(url_input.value)
             try:
                 url_input.update()
             except Exception:
@@ -134,14 +155,14 @@ def build_home_view(
         data="paste_btn",
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.CONTENT_PASTE_ROUNDED, size=15, color=TEXT_PRIMARY),
-                ft.Text("Pegar", size=12, weight=ft.FontWeight.W_600, color=TEXT_PRIMARY),
+                ft.Icon(ft.Icons.CONTENT_PASTE_ROUNDED, size=15, color=pal["text_primary"]),
+                ft.Text(txt_paste_btn, size=12, weight=ft.FontWeight.W_600, color=pal["text_primary"]),
             ],
             spacing=6,
             alignment=ft.MainAxisAlignment.CENTER,
         ),
-        bgcolor=ft.Colors.with_opacity(0.08, TEXT_PRIMARY),
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=ft.Colors.with_opacity(0.08, pal["text_primary"]),
+        border=ft.Border.all(1, pal["border"]),
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         padding=ft.Padding.symmetric(horizontal=12, vertical=8),
         ink=True,
@@ -152,18 +173,24 @@ def build_home_view(
         raw_url = (url_input.value or "").strip()
         if not raw_url:
             if on_error:
-                on_error("Enlace vacío", "Por favor ingresa o pega un enlace de YouTube o YouTube Music.")
+                err_title = "Empty link" if lang == "en" else "Enlace vacío"
+                err_msg = "Please enter or paste a valid link." if lang == "en" else "Por favor ingresa o pega un enlace de YouTube o YouTube Music."
+                on_error(err_title, err_msg)
             return
 
         if not is_valid_youtube_url(raw_url):
             if on_error:
-                on_error("Enlace no válido", "El enlace no parece corresponder a YouTube o YouTube Music válido.")
+                err_title = "Invalid link" if lang == "en" else "Enlace no válido"
+                err_msg = "The link does not appear to be a valid YouTube or YouTube Music URL." if lang == "en" else "El enlace no parece corresponder a YouTube o YouTube Music válido."
+                on_error(err_title, err_msg)
             return
 
         # Poda automática de mix de radio (&list=RD...)
         clean_url, was_pruned = clean_mixed_url(raw_url)
         if was_pruned:
             url_input.value = clean_url
+            if on_query_change:
+                on_query_change(clean_url)
             try:
                 url_input.update()
             except Exception:
@@ -176,13 +203,13 @@ def build_home_view(
         data="analyze_btn",
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.ARROW_FORWARD_ROUNDED, size=16, color=TEXT_PRIMARY),
-                ft.Text("Analizar enlace", size=13, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY),
+                ft.Icon(ft.Icons.ARROW_FORWARD_ROUNDED, size=16, color=pal["text_primary"]),
+                ft.Text(txt_analyze_btn, size=13, weight=ft.FontWeight.BOLD, color=pal["text_primary"]),
             ],
             spacing=6,
             alignment=ft.MainAxisAlignment.CENTER,
         ),
-        bgcolor=ACCENT_COLOR,
+        bgcolor=pal["accent"],
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         padding=ft.Padding.symmetric(horizontal=18, vertical=10),
         ink=True,
@@ -192,7 +219,7 @@ def build_home_view(
     input_card = ft.Container(
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.LINK_ROUNDED, size=20, color=TEXT_MUTED),
+                ft.Icon(ft.Icons.LINK_ROUNDED, size=20, color=pal["text_muted"]),
                 url_input,
                 paste_button,
                 analyze_button,
@@ -200,31 +227,32 @@ def build_home_view(
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=pal["surface"],
+        border=ft.Border.all(1, pal["border"]),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=ft.Padding.symmetric(horizontal=14, vertical=8),
     )
 
     # 4. Formatos soportados
+    formats_label = "Supported formats:" if lang == "en" else "Formatos soportados:"
     format_badges = ft.Row(
         controls=[
-            ft.Text("Formatos soportados:", size=META_SIZE, color=TEXT_MUTED, weight=ft.FontWeight.W_500),
+            ft.Text(formats_label, size=META_SIZE, color=pal["text_muted"], weight=ft.FontWeight.W_500),
             ft.Container(
-                content=ft.Text("MP3 (320 kbps)", size=META_SIZE, color=TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-                bgcolor=ft.Colors.with_opacity(0.1, TEXT_PRIMARY),
+                content=ft.Text("MP3 (320 kbps)", size=META_SIZE, color=pal["text_primary"], weight=ft.FontWeight.BOLD),
+                bgcolor=ft.Colors.with_opacity(0.1, pal["text_primary"]),
                 border_radius=ft.BorderRadius.all(RADIUS_BADGE),
                 padding=ft.Padding.symmetric(horizontal=8, vertical=4),
             ),
             ft.Container(
-                content=ft.Text("M4A (AAC)", size=META_SIZE, color=TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-                bgcolor=ft.Colors.with_opacity(0.1, TEXT_PRIMARY),
+                content=ft.Text("M4A (AAC)", size=META_SIZE, color=pal["text_primary"], weight=ft.FontWeight.BOLD),
+                bgcolor=ft.Colors.with_opacity(0.1, pal["text_primary"]),
                 border_radius=ft.BorderRadius.all(RADIUS_BADGE),
                 padding=ft.Padding.symmetric(horizontal=8, vertical=4),
             ),
             ft.Container(
-                content=ft.Text("OPUS (Original)", size=META_SIZE, color=TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-                bgcolor=ft.Colors.with_opacity(0.1, TEXT_PRIMARY),
+                content=ft.Text("OPUS (Original)", size=META_SIZE, color=pal["text_primary"], weight=ft.FontWeight.BOLD),
+                bgcolor=ft.Colors.with_opacity(0.1, pal["text_primary"]),
                 border_radius=ft.BorderRadius.all(RADIUS_BADGE),
                 padding=ft.Padding.symmetric(horizontal=8, vertical=4),
             ),
@@ -242,22 +270,22 @@ def build_home_view(
                 ft.Container(
                     content=ft.Row(
                         controls=[
-                            ft.Icon(ft.Icons.MUSIC_NOTE_ROUNDED, size=16, color=ACCENT_COLOR),
-                            ft.Text(r["name"], size=13, color=TEXT_PRIMARY, expand=True),
-                            ft.Text(r["format"], size=12, color=TEXT_MUTED),
-                            ft.Text(r["size_str"], size=12, color=TEXT_MUTED),
-                            ft.Text(r["date_str"], size=11, color=TEXT_MUTED),
+                            ft.Icon(ft.Icons.MUSIC_NOTE_ROUNDED, size=16, color=pal["accent"]),
+                            ft.Text(r["name"], size=13, color=pal["text_primary"], expand=True),
+                            ft.Text(r["format"], size=12, color=pal["text_muted"]),
+                            ft.Text(r["size_str"], size=12, color=pal["text_muted"]),
+                            ft.Text(r["date_str"], size=11, color=pal["text_muted"]),
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
                     padding=ft.Padding.symmetric(vertical=6, horizontal=8),
-                    border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_COLOR)),
+                    border=ft.Border.only(bottom=ft.BorderSide(1, pal["border"])),
                 )
             )
         recents_content = ft.Column(controls=table_rows, spacing=4)
     else:
         recents_content = ft.Container(
-            content=ft.Text("No hay descargas recientes registradas.", size=12, color=TEXT_MUTED),
+            content=ft.Text(txt_empty_recent, size=12, color=pal["text_muted"]),
             padding=ft.Padding.all(12),
         )
 
@@ -266,8 +294,8 @@ def build_home_view(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Icon(ft.Icons.HISTORY_ROUNDED, size=18, color=TEXT_PRIMARY),
-                        ft.Text("Descargas recientes", size=15, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY),
+                        ft.Icon(ft.Icons.HISTORY_ROUNDED, size=18, color=pal["text_primary"]),
+                        ft.Text(txt_recent_title, size=15, weight=ft.FontWeight.BOLD, color=pal["text_primary"]),
                     ],
                     spacing=8,
                 ),
@@ -275,37 +303,42 @@ def build_home_view(
             ],
             spacing=10,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=pal["surface"],
+        border=ft.Border.all(1, pal["border"]),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=16,
     )
 
     # 6. Barra inferior con aviso y destino
+    footer_notice = (
+        "Downloads are saved locally on your device. Personal and responsible use."
+        if lang == "en"
+        else "Las descargas se guardan en tu equipo. Uso personal y responsable."
+    )
     footer_bar = ft.Container(
         content=ft.Row(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Icon(ft.Icons.FOLDER_OPEN_ROUNDED, size=15, color=TEXT_MUTED),
+                        ft.Icon(ft.Icons.FOLDER_OPEN_ROUNDED, size=15, color=pal["text_muted"]),
                         ft.Text(
-                            f"Destino: {target_dir.name}/",
+                            f"{'Destination:' if lang == 'en' else 'Destino:'} {target_dir.name}/",
                             size=META_SIZE,
-                            color=TEXT_MUTED,
+                            color=pal["text_muted"],
                         ),
                     ],
                     spacing=6,
                 ),
                 ft.Text(
-                    "Las descargas se guardan en tu equipo. Uso personal y responsable.",
+                    footer_notice,
                     size=META_SIZE,
-                    color=TEXT_MUTED,
+                    color=pal["text_muted"],
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=pal["surface"],
+        border=ft.Border.all(1, pal["border"]),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=ft.Padding.symmetric(horizontal=16, vertical=10),
     )
@@ -325,6 +358,7 @@ def build_home_view(
             expand=True,
             scroll=ft.ScrollMode.AUTO,
         ),
+        bgcolor=pal["bg_app"],
         padding=ft.Padding.all(24),
         expand=True,
     )

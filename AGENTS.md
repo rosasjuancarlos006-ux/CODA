@@ -21,7 +21,7 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
   - `app.log`: Archivo de bitácora generado en ejecución (ignorado en git).
   - `controllers/`:
     - `download_controller.py`: **Controlador CLI**. Orquestación del flujo interactivo por terminal y modo directo por línea de comandos.
-    - `gui_controller.py`: **Controlador GUI**. Orquestación asíncrona de cola FIFO en hilo secundario daemon, cancelación activa con purga de temporales y búsqueda desacoplada.
+    - `gui_controller.py`: **Controlador GUI**. Orquestación asíncrona de cola FIFO en hilo secundario daemon, cancelación activa con purga de temporales y búsqueda desacoplada. Al finalizar una playlist, entrega su resumen a la vista, que lo presenta en el idioma activo.
   - `ui/`:
     - `view_interface.py`: **Contrato de Vista**. Protocolo abstracto (`ViewInterface`) desacoplado de librerías visuales concretas.
     - `terminal_view.py`: **Vista Terminal**. Implementación concreta con Rich consumiendo eventos con degradación visual.
@@ -85,6 +85,13 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
     - `test_qa_edge_cases.py`: Pruebas de timeouts de red en yt-dlp, integridad de ID3 y carátulas WebP.
   - `downloads/`: Directorio local donde se guardan los archivos de audio (ignorado en git).
 
+## Ajustes
+
+- En la barra lateral de la interfaz gráfica, **Ajustes** permite cambiar entre **Modo Oscuro** y **Modo Claro** y seleccionar el idioma. Los cambios se aplican en caliente y conservan el progreso de la descarga y el texto introducido en Inicio.
+- **Restablecer valores predeterminados** solicita confirmación y vuelve a Modo Oscuro y Español.
+- La **Regla 5** de [la Constitución](docs/constitution.md) autoriza `settings.json` como archivo local de preferencias, junto con las rutas ya autorizadas `downloads/` y `app.log`. `utils/settings_manager.py` guarda las preferencias mediante reemplazo atómico, recupera valores inválidos y mantiene los cambios en memoria con un aviso si falla la escritura.
+- La **Regla 6** establece español por defecto e inglés por elección explícita. La interfaz gráfica aplica el idioma al cambiarlo, y la terminal y `--help` leen el idioma guardado al iniciar. Los registros técnicos permanecen en inglés.
+
 ## Comandos
 
 - **Instalar dependencias:**
@@ -123,7 +130,7 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
 - **Logging:** Usar `logger = logging.getLogger(__name__)` por módulo, registrando en inglés advertencias y fallos (`debug`, `info`, `warning`, `error`, `exception`).
 - **Codificación en Windows:** Mantener `sys.stdout.reconfigure(encoding="utf-8", errors="replace")` para evitar problemas de codificación cp1252.
 - **Idioma:**
-  - Interfaz de usuario y mensajes: Español.
+  - Interfaz de usuario y mensajes: español por defecto e inglés por elección explícita.
   - Documentación del código y logs: Inglés.
 - **Manejo de rutas:** Utilizar siempre `pathlib.Path`.
 
