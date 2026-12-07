@@ -4,12 +4,7 @@ import flet as ft
 
 import config
 from ui.gui.theme import (
-    BG_DARK,
-    SURFACE_COLOR,
-    ACCENT_COLOR,
-    TEXT_PRIMARY,
-    TEXT_MUTED,
-    BORDER_COLOR,
+    get_theme_palette,
     RADIUS_CONTAINER,
     RADIUS_BUTTON,
     RADIUS_BADGE,
@@ -17,6 +12,7 @@ from ui.gui.theme import (
     SUBTITLE_SIZE,
     META_SIZE,
 )
+from utils.i18n import resolve_i18n_message
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +21,8 @@ def build_options_view(
     track_info: Optional[Dict[str, Any]] = None,
     on_cancel: Optional[Callable[[], None]] = None,
     on_start_download: Optional[Callable[[Dict[str, Any]], None]] = None,
+    theme_mode: str = "dark",
+    lang: str = "es",
 ) -> ft.Container:
     """
     Construye la pantalla de Opciones de descarga (OptionsView) para Coda.
@@ -38,9 +36,23 @@ def build_options_view(
     - Destino de descarga (`downloads/`)
     - Botones «Cancelar» / «Iniciar descarga»
     """
+    # UI strings are resolved from the i18n catalog; technical tokens stay as-is.
+    def _t(key: str, params: Optional[Dict[str, Any]] = None) -> str:
+        return resolve_i18n_message(lang, f"options.{key}", params)
+
+    # Theme-aware palette: every surface, border and accent follows the active theme.
+    pal = get_theme_palette(theme_mode)
+    surface = pal["surface"]
+    accent = pal["accent"]
+    accent_soft = pal["accent_soft"]
+    text_primary = pal["text_primary"]
+    text_muted = pal["text_muted"]
+    border = pal["border"]
+    radio_label_style = ft.TextStyle(color=text_primary, size=13)
+
     info = track_info or {}
-    title = info.get("title", "Canción seleccionada")
-    artist = info.get("artist") or info.get("channel") or info.get("uploader") or "Artista / Canal"
+    title = info.get("title") or _t("default_title")
+    artist = info.get("artist") or info.get("channel") or info.get("uploader") or _t("default_artist")
     duration = info.get("duration_str", "--:--")
     is_playlist = bool(info.get("is_playlist", False))
     url = info.get("url") or info.get("url_or_query") or ""
@@ -49,15 +61,15 @@ def build_options_view(
     header_col = ft.Column(
         controls=[
             ft.Text(
-                "Opciones de descarga",
+                _t("title"),
                 size=TITLE_SIZE,
                 weight=ft.FontWeight.BOLD,
-                color=TEXT_PRIMARY,
+                color=text_primary,
             ),
             ft.Text(
-                "Personaliza el formato, plataforma y opciones de guardado antes de descargar.",
+                _t("subtitle"),
                 size=SUBTITLE_SIZE,
-                color=TEXT_MUTED,
+                color=text_muted,
             ),
         ],
         spacing=6,
@@ -70,10 +82,10 @@ def build_options_view(
                 ft.Container(
                     content=ft.Icon(
                         ft.Icons.QUEUE_MUSIC_ROUNDED if is_playlist else ft.Icons.MUSIC_NOTE_ROUNDED,
-                        color=ACCENT_COLOR,
+                        color=accent,
                         size=28,
                     ),
-                    bgcolor=ft.Colors.with_opacity(0.12, ACCENT_COLOR),
+                    bgcolor=accent_soft,
                     border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
                     width=54,
                     height=54,
@@ -83,15 +95,15 @@ def build_options_view(
                     controls=[
                         ft.Row(
                             controls=[
-                                ft.Text(title, size=15, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY, max_lines=1),
+                                ft.Text(title, size=15, weight=ft.FontWeight.BOLD, color=text_primary, max_lines=1),
                                 ft.Container(
                                     content=ft.Text(
-                                        "Playlist" if is_playlist else "Pista individual",
+                                        _t("badge_playlist") if is_playlist else _t("badge_track"),
                                         size=10,
                                         weight=ft.FontWeight.BOLD,
-                                        color=TEXT_PRIMARY,
+                                        color=text_primary,
                                     ),
-                                    bgcolor=ft.Colors.with_opacity(0.15, ACCENT_COLOR if is_playlist else TEXT_MUTED),
+                                    bgcolor=ft.Colors.with_opacity(0.15, accent if is_playlist else text_muted),
                                     border_radius=ft.BorderRadius.all(RADIUS_BADGE),
                                     padding=ft.Padding.symmetric(horizontal=6, vertical=2),
                                 ),
@@ -100,9 +112,9 @@ def build_options_view(
                         ),
                         ft.Row(
                             controls=[
-                                ft.Text(artist, size=12, color=TEXT_MUTED),
-                                ft.Text("•", size=12, color=TEXT_MUTED),
-                                ft.Text(f"Duración: {duration}", size=12, color=TEXT_MUTED),
+                                ft.Text(artist, size=12, color=text_muted),
+                                ft.Text("•", size=12, color=text_muted),
+                                ft.Text(_t("duration", {"duration": duration}), size=12, color=text_muted),
                             ],
                             spacing=6,
                         ),
@@ -114,8 +126,8 @@ def build_options_view(
             spacing=14,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=surface,
+        border=ft.Border.all(1, border),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=16,
     )
@@ -126,8 +138,18 @@ def build_options_view(
         value=info.get("platform", "youtube"),
         content=ft.Row(
             controls=[
-                ft.Radio(value="youtube", label="YouTube (General)", fill_color=ACCENT_COLOR),
-                ft.Radio(value="youtube_music", label="YouTube Music (Oficial)", fill_color=ACCENT_COLOR),
+                ft.Radio(
+                    value="youtube",
+                    label=_t("platform_youtube"),
+                    label_style=radio_label_style,
+                    fill_color=accent,
+                ),
+                ft.Radio(
+                    value="youtube_music",
+                    label=_t("platform_youtube_music"),
+                    label_style=radio_label_style,
+                    fill_color=accent,
+                ),
             ],
             spacing=20,
         ),
@@ -136,13 +158,13 @@ def build_options_view(
     platform_section = ft.Container(
         content=ft.Column(
             controls=[
-                ft.Text("Plataforma de origen", size=13, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY),
+                ft.Text(_t("platform_label"), size=13, weight=ft.FontWeight.BOLD, color=text_primary),
                 platform_group,
             ],
             spacing=8,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=surface,
+        border=ft.Border.all(1, border),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=16,
     )
@@ -153,9 +175,24 @@ def build_options_view(
         value=info.get("audio_format", "mp3"),
         content=ft.Row(
             controls=[
-                ft.Radio(value="mp3", label="MP3 (320 kbps)", fill_color=ACCENT_COLOR),
-                ft.Radio(value="m4a", label="M4A (AAC)", fill_color=ACCENT_COLOR),
-                ft.Radio(value="opus", label="OPUS (Original)", fill_color=ACCENT_COLOR),
+                ft.Radio(
+                    value="mp3",
+                    label=_t("format_mp3"),
+                    label_style=radio_label_style,
+                    fill_color=accent,
+                ),
+                ft.Radio(
+                    value="m4a",
+                    label=_t("format_m4a"),
+                    label_style=radio_label_style,
+                    fill_color=accent,
+                ),
+                ft.Radio(
+                    value="opus",
+                    label=_t("format_opus"),
+                    label_style=radio_label_style,
+                    fill_color=accent,
+                ),
             ],
             spacing=20,
         ),
@@ -166,10 +203,10 @@ def build_options_view(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Text("Formato de audio de salida", size=13, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY),
+                        ft.Text(_t("format_label"), size=13, weight=ft.FontWeight.BOLD, color=text_primary),
                         ft.Container(
-                            content=ft.Text("Calidad: Automática (Máxima)", size=10, color=TEXT_MUTED),
-                            bgcolor=ft.Colors.with_opacity(0.08, TEXT_PRIMARY),
+                            content=ft.Text(_t("quality_auto"), size=10, color=text_muted),
+                            bgcolor=ft.Colors.with_opacity(0.08, text_primary),
                             border_radius=ft.BorderRadius.all(RADIUS_BADGE),
                             padding=ft.Padding.symmetric(horizontal=6, vertical=2),
                         ),
@@ -180,8 +217,8 @@ def build_options_view(
             ],
             spacing=8,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=surface,
+        border=ft.Border.all(1, border),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=16,
     )
@@ -190,12 +227,12 @@ def build_options_view(
     limit_input = ft.TextField(
         data="playlist_limit_input",
         value=str(info.get("playlist_limit", "")) if info.get("playlist_limit") else "",
-        hint_text="Dejar vacío o 0 para descargar todas las canciones",
-        hint_style=ft.TextStyle(color=TEXT_MUTED, size=12),
-        text_style=ft.TextStyle(color=TEXT_PRIMARY, size=13),
-        bgcolor=SURFACE_COLOR,
-        border_color=BORDER_COLOR,
-        focused_border_color=ACCENT_COLOR,
+        hint_text=_t("playlist_limit_hint"),
+        hint_style=ft.TextStyle(color=text_muted, size=12),
+        text_style=ft.TextStyle(color=text_primary, size=13),
+        bgcolor=surface,
+        border_color=border,
+        focused_border_color=accent,
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
         expand=True,
@@ -207,17 +244,17 @@ def build_options_view(
             content=ft.Column(
                 controls=[
                     ft.Text(
-                        "Límite de pistas a descargar (Opcional)",
+                        _t("playlist_limit_label"),
                         size=13,
                         weight=ft.FontWeight.BOLD,
-                        color=TEXT_PRIMARY,
+                        color=text_primary,
                     ),
                     limit_input,
                 ],
                 spacing=8,
             ),
-            bgcolor=SURFACE_COLOR,
-            border=ft.Border.all(1, BORDER_COLOR),
+            bgcolor=surface,
+            border=ft.Border.all(1, border),
             border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
             padding=16,
         )
@@ -228,14 +265,14 @@ def build_options_view(
         data="cancel_btn",
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.CLOSE_ROUNDED, size=16, color=TEXT_MUTED),
-                ft.Text("Cancelar", size=13, weight=ft.FontWeight.W_500, color=TEXT_MUTED),
+                ft.Icon(ft.Icons.CLOSE_ROUNDED, size=16, color=text_muted),
+                ft.Text(_t("cancel"), size=13, weight=ft.FontWeight.W_500, color=text_muted),
             ],
             spacing=6,
             alignment=ft.MainAxisAlignment.CENTER,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=surface,
+        border=ft.Border.all(1, border),
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         padding=ft.Padding.symmetric(horizontal=18, vertical=10),
         ink=True,
@@ -267,13 +304,13 @@ def build_options_view(
         data="start_download_btn",
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.DOWNLOAD_ROUNDED, size=16, color=TEXT_PRIMARY),
-                ft.Text("Iniciar descarga", size=13, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY),
+                ft.Icon(ft.Icons.DOWNLOAD_ROUNDED, size=16, color=text_primary),
+                ft.Text(_t("start_download"), size=13, weight=ft.FontWeight.BOLD, color=text_primary),
             ],
             spacing=6,
             alignment=ft.MainAxisAlignment.CENTER,
         ),
-        bgcolor=ACCENT_COLOR,
+        bgcolor=accent,
         border_radius=ft.BorderRadius.all(RADIUS_BUTTON),
         padding=ft.Padding.symmetric(horizontal=22, vertical=10),
         ink=True,
@@ -292,21 +329,25 @@ def build_options_view(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Icon(ft.Icons.FOLDER_OPEN_ROUNDED, size=15, color=TEXT_MUTED),
-                        ft.Text(f"Destino: {config.DOWNLOADS_DIR.name}/", size=META_SIZE, color=TEXT_MUTED),
+                        ft.Icon(ft.Icons.FOLDER_OPEN_ROUNDED, size=15, color=text_muted),
+                        ft.Text(
+                            _t("destination", {"folder": config.DOWNLOADS_DIR.name}),
+                            size=META_SIZE,
+                            color=text_muted,
+                        ),
                     ],
                     spacing=6,
                 ),
                 ft.Text(
-                    "Calidad automática: se obtiene la mejor tasa de bits de la fuente.",
+                    _t("quality_footer"),
                     size=META_SIZE,
-                    color=TEXT_MUTED,
+                    color=text_muted,
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         ),
-        bgcolor=SURFACE_COLOR,
-        border=ft.Border.all(1, BORDER_COLOR),
+        bgcolor=surface,
+        border=ft.Border.all(1, border),
         border_radius=ft.BorderRadius.all(RADIUS_CONTAINER),
         padding=ft.Padding.symmetric(horizontal=16, vertical=10),
     )

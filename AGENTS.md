@@ -19,6 +19,7 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
   - `main.py`: Punto de entrada unificado y minimalista (< 50 líneas). Realiza el bootstrap, parseo dual (CLI vs GUI) e inyección de dependencias (`TerminalView` + `DownloadController` o `FletView` + `GUIController`).
   - `config.py`: Configuraciones base y logger global (`DOWNLOADS_DIR`, `DEFAULT_AUDIO_FORMAT`, `DEFAULT_AUDIO_QUALITY`, `LOG_FILE`).
   - `app.log`: Archivo de bitácora generado en ejecución (ignorado en git).
+  - `settings.json`: Preferencias locales de tema e idioma, persistidas con reemplazo atómico (ignorado en git).
   - `controllers/`:
     - `download_controller.py`: **Controlador CLI**. Orquestación del flujo interactivo por terminal y modo directo por línea de comandos.
     - `gui_controller.py`: **Controlador GUI**. Orquestación asíncrona de cola FIFO en hilo secundario daemon, cancelación activa con purga de temporales y búsqueda desacoplada. Al finalizar una playlist, entrega su resumen a la vista, que lo presenta en el idioma activo.
@@ -37,6 +38,7 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
         - `options_view.py`: Configuración previa a la descarga (plataforma, formato, límite de playlist y confirmación).
         - `downloads_view.py`: Monitoreo en tiempo real de tarea activa, cola FIFO interactiva y tarjeta de éxito.
         - `files_view.py`: Biblioteca de audios locales escaneados en disco con botón para abrir en explorador de archivos.
+        - `settings_view.py`: Panel de Ajustes con tarjetas de tema/idioma, restablecimiento confirmado y avisos de persistencia.
   - `core/`:
     - `events.py`: **Modelo de Eventos**. DTOs inmutables (`ProgressEvent`, `DownloadPhase`) agnósticos de la UI.
     - `queue_manager.py`: **Gestor de Cola**. Estructuras inmutables puras (`QueueItem`, `QueueItemStatus`) y operaciones FIFO.
@@ -49,6 +51,8 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
     - `platform_validator.py`: Normalización y validación pura de plataformas (`youtube`, `youtube_music`), detección de dominio y chequeo de discrepancias.
     - `validator.py`: Expresiones regulares, clasificación del input (`video`, `playlist`, `search`), poda de mixes (`clean_video_url`, `clean_mixed_url`).
     - `format_validator.py`: Normalización y validación pura de formatos de audio (`mp3`, `m4a`, `opus`).
+    - `i18n.py`: Catálogo estático de traducciones `es`/`en` por namespace y resolución jerárquica de claves con fallback a español.
+    - `settings_manager.py`: Normalización de preferencias y persistencia atómica de `settings.json` con degradación tolerante a fallos.
   - `tests/`:
     - `test_gui_adapter.py`: Pruebas unitarias headless del adaptador `FletView` y conformidad del contrato `ViewInterface`.
     - `test_url_cleaner.py`: Pruebas unitarias para el analizador y podador de enlaces mixtos (`clean_mixed_url`).
@@ -83,6 +87,11 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
     - `test_gui_lifecycle_cancel.py`: Pruebas de ciclo de vida: cancelación activa con purga de temporales, modales y cierre de ventana.
     - `test_file_manager.py`: Pruebas de sanitización, filtrado de extensiones y detección de temporales.
     - `test_qa_edge_cases.py`: Pruebas de timeouts de red en yt-dlp, integridad de ID3 y carátulas WebP.
+    - `test_i18n_pure.py` / `test_settings_pure.py`: Pruebas puras del catálogo de traducciones y de la normalización/persistencia de preferencias.
+    - `test_settings_view.py`: Pruebas del panel de Ajustes, restablecimiento y avisos.
+    - `test_cli_settings.py`: Pruebas bilingües de ayuda CLI, menú y tabla según `settings.json`.
+    - `test_ajustes_qa_fixes.py`: Regresión de Ajustes: tema e idioma en caliente, borrador preservado y umbral `< 150 ms` (RNF-01).
+    - `test_options_i18n_qa.py`: Regresión de i18n en Opciones: catálogo `options.*` simétrico, frío/caliente, borrador y umbral `< 150 ms`.
   - `downloads/`: Directorio local donde se guardan los archivos de audio (ignorado en git).
 
 ## Ajustes
@@ -90,7 +99,7 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
 - En la barra lateral de la interfaz gráfica, **Ajustes** permite cambiar entre **Modo Oscuro** y **Modo Claro** y seleccionar el idioma. Los cambios se aplican en caliente y conservan el progreso de la descarga y el texto introducido en Inicio.
 - **Restablecer valores predeterminados** solicita confirmación y vuelve a Modo Oscuro y Español.
 - La **Regla 5** de [la Constitución](docs/constitution.md) autoriza `settings.json` como archivo local de preferencias, junto con las rutas ya autorizadas `downloads/` y `app.log`. `utils/settings_manager.py` guarda las preferencias mediante reemplazo atómico, recupera valores inválidos y mantiene los cambios en memoria con un aviso si falla la escritura.
-- La **Regla 6** establece español por defecto e inglés por elección explícita. La interfaz gráfica aplica el idioma al cambiarlo, y la terminal y `--help` leen el idioma guardado al iniciar. Los registros técnicos permanecen en inglés.
+- La **Regla 6** establece español por defecto e inglés por elección explícita. La interfaz gráfica aplica el idioma al cambiarlo en todas sus vistas —incluida **Opciones de descarga**, cuyas cadenas se resuelven desde `utils/i18n.py` y se refrescan en caliente conservando plataforma, formato y límite—, y la terminal y `--help` leen el idioma guardado al iniciar. Los registros técnicos permanecen en inglés.
 
 ## Comandos
 
@@ -140,6 +149,12 @@ Coda es una herramienta en Python basada en la arquitectura **Modelo-Vista-Contr
 - **Control de excepciones y degradación:** La inyección de metadatos o carátula no soportada en formatos no MP3 no debe abortar la descarga; el audio se conserva intacto.
 - **Mixes de YouTube Music:** Los enlaces tipo `watch?v=ID&list=RD...` deben clasificarse como `video` y sanearse mediante `clean_video_url` o `clean_mixed_url` para evitar descargas accidentales infinitas.
 - **Binarios y descargas en Git:** Nunca incluir `bin/`, `downloads/` ni `app.log` en el control de versiones de Git.
+
+## Forma de trabajar
+- Para cambios de comportamiento o correcciones de QA, **planifica y pregunta antes de tocar código**: plantea las dudas una a una (máximo 5) y espera confirmación explícita del usuario antes de editar archivos.
+- Mantén los cambios pequeños y verificables; un bug por auditoría se trata por separado, sin mezclar alcances (por ejemplo, tema e i18n son fallos distintos aunque estén en la misma vista).
+- Explica al terminar qué se cambió, qué se verificó y qué se dejó fuera de alcance.
+- Usa las skills `/agents`, `/memory` y `/construct` para mantener `AGENTS.md`, `MEMORY.md` y `README.md` sincronizados con el código.
 
 ## Reglas
 - Lee `docs/constitution.md` y la spec activa (`specs/NNN-*/`) antes de tocar código.

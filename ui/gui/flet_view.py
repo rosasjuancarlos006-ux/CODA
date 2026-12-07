@@ -9,18 +9,7 @@ import flet as ft
 import config
 from core.events import DownloadPhase, ProgressEvent
 from core.queue_manager import QueueItem, QueueItemStatus
-from ui.gui.theme import (
-    get_theme_palette,
-    BG_DARK,
-    SURFACE_COLOR,
-    ACCENT_COLOR,
-    TEXT_PRIMARY,
-    TEXT_MUTED,
-    BORDER_COLOR,
-    RADIUS_CONTAINER,
-    RADIUS_BUTTON,
-    build_coda_theme,
-)
+from ui.gui.theme import get_theme_palette, build_coda_theme
 from ui.gui.views.downloads_view import build_downloads_view
 from ui.gui.views.files_view import build_files_view
 from ui.gui.views.home_view import build_home_view
@@ -40,6 +29,25 @@ from utils.settings_manager import (
 from utils.validator import is_playlist_url
 
 logger = logging.getLogger(__name__)
+
+
+def _find_control_by_data(control: Any, data_value: str) -> Optional[ft.Control]:
+    """Recursively locate a mounted Flet control by its `data` marker."""
+    if getattr(control, "data", None) == data_value:
+        return control
+
+    content = getattr(control, "content", None)
+    if content is not None:
+        found = _find_control_by_data(content, data_value)
+        if found is not None:
+            return found
+
+    for child in getattr(control, "controls", None) or []:
+        found = _find_control_by_data(child, data_value)
+        if found is not None:
+            return found
+
+    return None
 
 
 class FletView:
@@ -68,6 +76,7 @@ class FletView:
         self.search_results: List[Dict[str, Any]] = []
         self.is_searching: bool = False
         self.selected_track_for_options: Optional[Dict[str, Any]] = None
+        self._options_draft: Dict[str, Any] = {}
         self.last_completed_item: Optional[Dict[str, Any]] = None
 
         # UI Containers
@@ -155,6 +164,8 @@ class FletView:
         if not self.page:
             return
 
+        pal = get_theme_palette(self.current_theme)
+
         def handle_cancel(_):
             if hasattr(self.page, "pop_dialog"):
                 self.page.pop_dialog()
@@ -171,25 +182,25 @@ class FletView:
 
         dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Text("Descargas en curso", weight=ft.FontWeight.BOLD, color=ACCENT_COLOR),
+            title=ft.Text("Descargas en curso", weight=ft.FontWeight.BOLD, color=pal["accent"]),
             content=ft.Text(
                 "Hay descargas activas en ejecución. Si cierras la aplicación ahora, "
                 "se cancelarán las operaciones actuales y se limpiarán los archivos temporales.\n\n"
                 "¿Deseas salir de todas formas?",
-                color=TEXT_PRIMARY,
+                color=pal["text_primary"],
                 size=13,
             ),
-            bgcolor=SURFACE_COLOR,
+            bgcolor=pal["surface"],
             actions=[
                 ft.TextButton(
                     key="close_dialog_cancel_btn",
-                    content=ft.Text("Continuar descargando", color=TEXT_PRIMARY),
+                    content=ft.Text("Continuar descargando", color=pal["text_primary"]),
                     on_click=handle_cancel,
                 ),
                 ft.FilledButton(
                     key="close_dialog_confirm_btn",
-                    content=ft.Text("Cerrar y salir", color=TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-                    bgcolor=ACCENT_COLOR,
+                    content=ft.Text("Cerrar y salir", color=pal["text_primary"], weight=ft.FontWeight.BOLD),
+                    bgcolor=pal["accent"],
                     on_click=handle_exit,
                 ),
             ],
@@ -244,11 +255,13 @@ class FletView:
             "url": clean_url,
             "is_playlist": is_pl,
         }
+        self._options_draft = {}
         self.navigate_to_section("opciones")
 
     def _handle_select_track_from_search(self, track: Dict[str, Any]) -> None:
         """Callback al elegir una pista desde los resultados de búsqueda."""
         self.selected_track_for_options = dict(track)
+        self._options_draft = {}
         self.navigate_to_section("opciones")
 
     def _handle_start_download_from_options(self, options_data: Dict[str, Any]) -> None:
@@ -334,10 +347,14 @@ class FletView:
             )
 
         elif section_key == "opciones":
+            track_info = dict(self.selected_track_for_options or {})
+            track_info.update(self._options_draft)
             return build_options_view(
-                track_info=self.selected_track_for_options,
+                track_info=track_info,
                 on_cancel=lambda: self.navigate_to_section("inicio"),
                 on_start_download=self._handle_start_download_from_options,
+                theme_mode=self.current_theme,
+                lang=self.current_lang,
             )
 
         elif section_key == "descargas":
@@ -389,11 +406,17 @@ class FletView:
             )
 
         # Fallback genérico si se solicita una sección desconocida
+        fallback_pal = get_theme_palette(self.current_theme)
         placeholder = ft.Container(
             content=ft.Column(
                 controls=[
-                    ft.Text(section_key.capitalize(), size=22, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY),
-                    ft.Text("Sección lista.", size=13, color=TEXT_MUTED),
+                    ft.Text(
+                        section_key.capitalize(),
+                        size=22,
+                        weight=ft.FontWeight.BOLD,
+                        color=fallback_pal["text_primary"],
+                    ),
+                    ft.Text("Sección lista.", size=13, color=fallback_pal["text_muted"]),
                 ],
                 spacing=8,
             ),
@@ -410,6 +433,29 @@ class FletView:
         """Actualiza el borrador del campo de texto de Búsqueda en memoria."""
         self.draft_search_query = query
 
+    def _capture_options_draft(self) -> None:
+        """Retiene plataforma, formato y límite antes de reconstruir Opciones en caliente."""
+        if self.current_section != "opciones" or self._content_container is None:
+            return
+
+        root = self._content_container.content
+        if root is None:
+            return
+
+        draft: Dict[str, Any] = {}
+        platform_group = _find_control_by_data(root, "platform_radios")
+        format_group = _find_control_by_data(root, "format_radios")
+        limit_input = _find_control_by_data(root, "playlist_limit_input")
+
+        if platform_group is not None and getattr(platform_group, "value", None):
+            draft["platform"] = platform_group.value
+        if format_group is not None and getattr(format_group, "value", None):
+            draft["audio_format"] = format_group.value
+        if limit_input is not None and getattr(limit_input, "value", None) is not None:
+            draft["playlist_limit"] = limit_input.value
+
+        self._options_draft = draft
+
     def handle_theme_change(self, new_theme: str) -> None:
         """Conmuta el tema cromático en caliente, actualiza la página y persiste en settings.json."""
         if new_theme not in config.SUPPORTED_THEMES:
@@ -420,6 +466,7 @@ class FletView:
 
         # Persistir atómicamente
         self._persist_settings()
+        self._capture_options_draft()
 
         if self.page:
             pal = get_theme_palette(self.current_theme)
@@ -442,6 +489,7 @@ class FletView:
 
         # Persistir atómicamente
         self._persist_settings()
+        self._capture_options_draft()
 
         if self.page:
             title_suffix = "Your music, in your files." if self.current_lang == "en" else "Tu música, en tus archivos."
@@ -553,6 +601,7 @@ class FletView:
 
     def navigate_to_section(self, section: str) -> None:
         """Conmuta dinámicamente el panel central entre las secciones sin perder el estado."""
+        self._capture_options_draft()
         self.current_section = section.lower()
         if self._content_container:
             self._content_container.content = self._get_section_content(self.current_section)
@@ -565,11 +614,12 @@ class FletView:
         if not self.page:
             return
 
+        pal = get_theme_palette(self.current_theme)
         snack = ft.SnackBar(
-            content=ft.Text(message, color=TEXT_PRIMARY),
-            bgcolor=SURFACE_COLOR,
+            content=ft.Text(message, color=pal["text_primary"]),
+            bgcolor=pal["surface"],
             show_close_icon=True,
-            close_icon_color=ACCENT_COLOR,
+            close_icon_color=pal["accent"],
         )
         if hasattr(self.page, "show_dialog"):
             self.page.show_dialog(snack)
@@ -591,6 +641,7 @@ class FletView:
         """
         logger.error(f"GUI Error modal [{title}]: {message}")
         btn_labels = buttons or ["Reintentar", "Aceptar / Volver al inicio"]
+        pal = get_theme_palette(self.current_theme)
 
         if self.page:
             action_buttons = []
@@ -613,8 +664,8 @@ class FletView:
                     action_buttons.append(
                         ft.FilledButton(
                             key=btn_key,
-                            content=ft.Text(label, color=TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-                            bgcolor=ACCENT_COLOR,
+                            content=ft.Text(label, color=pal["text_primary"], weight=ft.FontWeight.BOLD),
+                            bgcolor=pal["accent"],
                             on_click=make_handler(),
                         )
                     )
@@ -622,17 +673,17 @@ class FletView:
                     action_buttons.append(
                         ft.TextButton(
                             key=btn_key,
-                            content=ft.Text(label, color=TEXT_MUTED),
+                            content=ft.Text(label, color=pal["text_muted"]),
                             on_click=make_handler(),
                         )
                     )
 
             dialog = ft.AlertDialog(
                 modal=True,
-                icon=ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, color=ACCENT_COLOR, size=32),
-                title=ft.Text(title, weight=ft.FontWeight.BOLD, color=TEXT_PRIMARY, size=16),
-                content=ft.Text(message, color=TEXT_PRIMARY, size=13),
-                bgcolor=SURFACE_COLOR,
+                icon=ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, color=pal["accent"], size=32),
+                title=ft.Text(title, weight=ft.FontWeight.BOLD, color=pal["text_primary"], size=16),
+                content=ft.Text(message, color=pal["text_primary"], size=13),
+                bgcolor=pal["surface"],
                 actions=action_buttons,
                 actions_alignment=ft.MainAxisAlignment.END,
             )
